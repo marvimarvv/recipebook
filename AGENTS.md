@@ -15,6 +15,10 @@ Before you report a change as done:
 - Run `pnpm lint:check` and `pnpm test`; both must pass. No hook or CI runs them for you.
 - A UI change is verified only once you have seen it: open it in the built-in browser (or a Playwright script; the repo has no Playwright dependency) at 390 px wide and at desktop width, and say what you looked at. If you could not look, say so instead of reporting it as done.
 
+# Domain docs
+
+Single-context. The glossary is `GLOSSARY.md` at the repo root; ADRs are `docs/adr/NNNN-slug.md`. Both are tracked and pushed with the work. They replace the `.pocock-skills/GLOSSARY.md` and `.pocock-skills/adr/` paths the skills name; specs and tickets stay in `.pocock-skills/`. Use the glossary's terms in code, copy and specs, and flag a change that contradicts an ADR. Create either file only when there is something to write.
+
 # Accessibility
 
 - Every `hover:` style also applies on `:focus-visible`, so keyboard users get the same feedback.
