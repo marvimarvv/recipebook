@@ -28,10 +28,10 @@ const body = {
   dayLabel: "Monday",
 };
 
-function request() {
+function request(overrides: Partial<typeof body> = {}) {
   return new Request("http://localhost/api/generate", {
     method: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, ...overrides }),
   }) as unknown as NextRequest;
 }
 
@@ -74,6 +74,52 @@ describe("/api/generate", () => {
     const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(sent.response_format).toEqual({ type: "json_object" });
     expect(sent.max_tokens).toBeGreaterThanOrEqual(4096);
+  });
+
+  describe("prompt sent to Mistral", () => {
+    async function promptFor(overrides: Partial<typeof body>) {
+      fetchMock.mockResolvedValue(
+        completion(JSON.stringify({ day: { meals: { breakfast: [] } } })),
+      );
+      const { POST } = await loadRoute();
+      await POST(request(overrides));
+      const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+      return sent.messages.find(
+        (message: { role: string }) => message.role === "user",
+      ).content as string;
+    }
+
+    it("names the allergies and the foods to avoid", async () => {
+      const prompt = await promptFor({
+        preferences: {
+          ...body.preferences,
+          allergies: ["peanuts"],
+          dislikes: ["olives"],
+        },
+      });
+
+      expect(prompt).toMatch(/allerg[^\n]*peanuts/i);
+      expect(prompt).toMatch(/dislike[^\n]*olives/i);
+    });
+
+    it("asks only for the chosen Meals and the number of Snacks", async () => {
+      const prompt = await promptFor({
+        nutritionSettings: {
+          ...body.nutritionSettings,
+          mealPlan: {
+            breakfast: false,
+            lunch: true,
+            dinner: true,
+            snacks: true,
+            snackCount: 2,
+          },
+        },
+      });
+
+      expect(prompt.match(/^Include: (.*)$/m)?.[1]).toBe(
+        "lunch, dinner, 2 snacks",
+      );
+    });
   });
 
   it("flags truncated output as retryable", async () => {
