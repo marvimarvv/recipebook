@@ -3,6 +3,13 @@ const withSerwist = require("@serwist/next").default({
   swSrc: "src/app/sw.ts",
   swDest: "public/sw.js",
   register: true,
+  // In dev, chunk URLs carry no content hash, and the SW's CacheFirst rule
+  // for /_next/static would serve stale code. Test the SW with a build.
+  disable: process.env.NODE_ENV === "development",
+  // The default reloads the page when the connection returns, which aborts a
+  // running week generation and closes the Recap.
+  reloadOnOnline: false,
+  // Don't set additionalPrecacheEntries: it replaces the public/ file list.
 });
 
 const nextConfig = withSerwist({

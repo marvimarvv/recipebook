@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useEffect, useSyncExternalStore } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Download, X, Smartphone, Tablet } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Download, Share, Smartphone, SquarePlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 // Non-standard but widely supported install-prompt event; not part of the
@@ -14,6 +13,11 @@ interface BeforeInstallPromptEvent extends Event {
     platform: string;
   }>;
 }
+
+const INSTALLED_KEY = "recipebook-pwa-installed";
+// One "don't show again" flag per platform, as before.
+const IOS_DISMISSED_KEY = "recipebook-ios-prompt-shown";
+const DISMISSED_KEY = "recipebook-pwa-prompt-shown";
 
 // Avoids a client-only effect purely to flip a "mounted" flag: the snapshot
 // differs between server (false) and client (true), so React re-renders once
@@ -41,6 +45,9 @@ function computeIsIOS(): boolean {
   );
 }
 
+// Stays in JS: an installed iOS web app matches `display-mode: fullscreen`,
+// not `standalone` (WebKit bug 264218), so CSS alone can't tell. Only
+// `navigator.standalone` recognizes it there.
 function computeIsStandalone(): boolean {
   if (typeof window === "undefined") return false;
   return (
@@ -49,7 +56,15 @@ function computeIsStandalone(): boolean {
   );
 }
 
-export default function PWAInstallPrompt() {
+// Home Screen apps on iOS get their own storage, so a setup made in Safari
+// doesn't carry over to the installed app. `duringSetup` shows the iOS hint
+// over the wizard, before the user has put anything in. Android's installed
+// app shares Chrome's storage, so its card keeps waiting until after setup.
+export default function PWAInstallPrompt({
+  duringSetup = false,
+}: {
+  duringSetup?: boolean;
+}) {
   const [showPrompt, setShowPrompt] = useState(false);
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
@@ -62,28 +77,33 @@ export default function PWAInstallPrompt() {
   );
 
   useEffect(() => {
-    // Check if PWA installation is available
+    if (isStandalone || localStorage.getItem(INSTALLED_KEY) === "true") return;
+    if (duringSetup && !isIOS) return;
+    const dismissed =
+      localStorage.getItem(isIOS ? IOS_DISMISSED_KEY : DISMISSED_KEY) ===
+      "true";
+
     const handleBeforeInstallPrompt = (e: Event) => {
       // Prevent the mini-infobar from appearing on desktop
       e.preventDefault();
       // Stash the event so it can be triggered later
       setDeferredPrompt(e as BeforeInstallPromptEvent);
-      // Show our custom install prompt
-      setShowPrompt(true);
+      if (!dismissed) setShowPrompt(true);
+    };
+
+    const handleAppInstalled = () => {
+      localStorage.setItem(INSTALLED_KEY, "true");
+      setDeferredPrompt(null);
+      setShowPrompt(false);
     };
 
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
 
-    // iOS specific: Check if we should show install prompt
-    if (isIOS && !isStandalone) {
-      // iOS doesn't fire beforeinstallprompt, so we show our own prompt
-      const showIOSPrompt =
-        localStorage.getItem("recipebook-ios-prompt-shown") !== "true";
-      if (showIOSPrompt) {
-        setTimeout(() => {
-          setShowPrompt(true);
-        }, 3000); // Show after 3 seconds
-      }
+    // iOS doesn't fire beforeinstallprompt, so we show our own prompt
+    let iosTimer: ReturnType<typeof setTimeout> | undefined;
+    if (isIOS && !dismissed) {
+      iosTimer = setTimeout(() => setShowPrompt(true), 3000);
     }
 
     return () => {
@@ -91,131 +111,107 @@ export default function PWAInstallPrompt() {
         "beforeinstallprompt",
         handleBeforeInstallPrompt,
       );
+      window.removeEventListener("appinstalled", handleAppInstalled);
+      clearTimeout(iosTimer);
     };
-  }, [isIOS, isStandalone]);
+  }, [duringSetup, isIOS, isStandalone]);
 
   const handleInstall = async () => {
-    if (deferredPrompt) {
-      // Show the install prompt for non-iOS devices
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === "accepted") {
-        localStorage.setItem("recipebook-pwa-installed", "true");
-      }
-      setDeferredPrompt(null);
-    } else if (isIOS) {
-      // iOS specific installation instructions
-      localStorage.setItem("recipebook-ios-prompt-shown", "true");
-      showIOSSafariInstructions();
+    if (!deferredPrompt) return;
+    await deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === "accepted") {
+      localStorage.setItem(INSTALLED_KEY, "true");
     }
+    setDeferredPrompt(null);
     setShowPrompt(false);
   };
 
   const handleClose = () => {
     setShowPrompt(false);
-    if (isIOS) {
-      localStorage.setItem("recipebook-ios-prompt-shown", "true");
-    }
-  };
-
-  const showIOSSafariInstructions = () => {
-    // Show iOS-specific instructions
-    const instructions = `To install RecipeBook on your iPhone or iPad:
-
-1. Tap the Share button (square with arrow) at the bottom of Safari
-2. Scroll down and tap "Add to Home Screen"
-3. Tap "Add" in the top right corner
-4. The app will now appear on your home screen!`;
-
-    alert(instructions);
+    // iOS shows the prompt on its own, so closing it there means "not again".
+    if (isIOS) localStorage.setItem(IOS_DISMISSED_KEY, "true");
   };
 
   const handleDontShowAgain = () => {
-    localStorage.setItem(
-      isIOS ? "recipebook-ios-prompt-shown" : "recipebook-pwa-prompt-shown",
-      "true",
-    );
+    localStorage.setItem(isIOS ? IOS_DISMISSED_KEY : DISMISSED_KEY, "true");
     setShowPrompt(false);
   };
 
-  // Don't render on the server, or if already installed or on standalone mode
-  if (!mounted) {
-    return null;
-  }
-
-  if (
-    isStandalone ||
-    localStorage.getItem("recipebook-pwa-installed") === "true"
-  ) {
+  if (!mounted || isStandalone || !showPrompt) {
     return null;
   }
 
   return (
-    <AnimatePresence>
-      {showPrompt && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -20 }}
-          className="fixed right-4 bottom-4 left-4 z-50 md:right-4 md:left-auto md:max-w-md"
-        >
-          <div className="rounded-lg border border-border bg-background p-4 shadow-lg">
-            <div className="mb-3 flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                {isIOS ? (
-                  <Smartphone className="h-6 w-6 text-primary" />
-                ) : (
-                  <Download className="h-6 w-6 text-primary" />
-                )}
-                <div>
-                  <h3 className="font-semibold">Install RecipeBook</h3>
-                  <p className="text-sm text-muted-foreground">
-                    {isIOS
-                      ? "Get the full app experience on your iPhone or iPad"
-                      : "Install this app for offline access and better performance"}
-                  </p>
-                </div>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 shrink-0"
-                onClick={handleClose}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-
-            <div className="space-y-2">
-              <Button className="w-full" onClick={handleInstall}>
-                {isIOS ? "Show Installation Steps" : "Install App"}
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full text-xs"
-                onClick={handleDontShowAgain}
-              >
-                Don&apos;t show again
-              </Button>
-            </div>
-
-            {isIOS && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                className="mt-3 border-t pt-3 text-xs text-muted-foreground"
-              >
-                <p className="flex items-center gap-2">
-                  <Tablet className="h-3 w-3" />
-                  Works offline and syncs when you&apos;re back online
-                </p>
-              </motion.div>
+    // Slides in on insertion via @starting-style; under reduced motion it
+    // only fades in.
+    <div className="fixed right-4 bottom-4 left-4 z-50 transition-[opacity,translate] duration-300 ease-out md:right-4 md:left-auto md:max-w-md starting:opacity-0 motion-safe:starting:translate-y-5">
+      <div className="rounded-lg border border-border bg-background p-4 shadow-lg">
+        <div className="mb-3 flex items-start justify-between">
+          <div className="flex items-center gap-3">
+            {isIOS ? (
+              <Smartphone className="h-6 w-6 shrink-0 text-primary" />
+            ) : (
+              <Download className="h-6 w-6 shrink-0 text-primary" />
             )}
+            <div>
+              <h3 className="font-semibold">Install RecipeBook</h3>
+              <p className="text-sm text-muted-foreground">
+                {!isIOS
+                  ? "Opens like an app and shows your saved week offline."
+                  : duringSetup
+                    ? "Install it first: a setup made in Safari doesn't carry over to the app."
+                    : "Opens like an app from your home screen. You'll set it up again there."}
+              </p>
+            </div>
           </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 shrink-0"
+            onClick={handleClose}
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+
+        {isIOS && (
+          <ol className="mb-3 list-inside list-decimal space-y-1 text-sm">
+            <li>
+              Tap{" "}
+              <Share className="inline h-4 w-4 align-text-bottom" aria-hidden />{" "}
+              Share in Safari (on iOS 26, it&apos;s under •••)
+            </li>
+            <li>
+              Choose{" "}
+              <SquarePlus
+                className="inline h-4 w-4 align-text-bottom"
+                aria-hidden
+              />{" "}
+              Add to Home Screen (under More if it isn&apos;t listed)
+            </li>
+            <li>Tap Add</li>
+          </ol>
+        )}
+
+        <div className="space-y-2">
+          {!isIOS && deferredPrompt && (
+            <Button className="w-full" onClick={handleInstall}>
+              Install App
+            </Button>
+          )}
+
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full text-xs"
+            onClick={handleDontShowAgain}
+          >
+            Don&apos;t show again
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }

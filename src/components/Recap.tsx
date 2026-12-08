@@ -216,7 +216,7 @@ function RecapContent({ onFinish }: RecapProps) {
       exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.6 } }}
       transition={{ duration: 0.4 }}
     >
-      <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pt-6 md:pt-12">
+      <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pt-[calc(1.5rem+env(safe-area-inset-top))] md:pt-[calc(3rem+env(safe-area-inset-top))]">
         <div className="mb-6 flex items-center gap-3">
           <div className="flex-1">
             {/* Only fades: removing it would shrink the header row and nudge

@@ -56,10 +56,11 @@ export default function Home() {
     return (
       <>
         <div className="relative z-10 min-h-screen" inert={recapOpen}>
-          <main className="container py-12">
+          <main className="container pt-[calc(3rem+env(safe-area-inset-top))] pb-12">
             <OnboardingWizard onFinish={() => setActiveTab("generate")} />
           </main>
           <Toast />
+          <PWAInstallPrompt duringSetup />
         </div>
         {recap}
       </>
@@ -70,7 +71,7 @@ export default function Home() {
     <>
       <div className="relative z-10 min-h-screen" inert={recapOpen}>
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <main className="container py-8">
+          <main className="container pt-[calc(2rem+env(safe-area-inset-top))] pb-8">
             {/* Main Content Tabs */}
             <motion.div
               key={activeTab}

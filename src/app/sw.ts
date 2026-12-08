@@ -1,6 +1,6 @@
 import { defaultCache } from "@serwist/next/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
-import { CacheFirst, ExpirationPlugin, NetworkFirst, Serwist } from "serwist";
+import { ExpirationPlugin, NetworkFirst, Serwist } from "serwist";
 
 // This declares the value of `injectionPoint` to TypeScript.
 // `injectionPoint` is the string that will be replaced by the
@@ -14,44 +14,41 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
+const PAGES_CACHE = "pages";
+
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching: [
+    // Page loads: fresh HTML when online, the last copy after 3s without an
+    // answer (weak connection) or right away offline. Next answers with
+    // `Vary: rsc, next-router-state-tree, …`; navigations never send those
+    // headers, so ignoring Vary only drops a mismatch on Accept-Encoding.
     {
-      matcher: /^https:\/\/api\./,
+      matcher: ({ request }) => request.mode === "navigate",
       handler: new NetworkFirst({
-        cacheName: "api-cache",
-        plugins: [
-          new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 }),
-        ],
-      }),
-    },
-    {
-      matcher: /\/icons\/.*\.png$/,
-      handler: new CacheFirst({
-        cacheName: "icons-cache",
-        plugins: [
-          new ExpirationPlugin({
-            maxEntries: 20,
-            maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
-          }),
-        ],
-      }),
-    },
-    {
-      matcher: /\/manifest\.json$/,
-      handler: new CacheFirst({
-        cacheName: "manifest-cache",
-        plugins: [
-          new ExpirationPlugin({ maxEntries: 1, maxAgeSeconds: 60 * 60 * 24 }),
-        ],
+        cacheName: PAGES_CACHE,
+        networkTimeoutSeconds: 3,
+        matchOptions: { ignoreVary: true },
+        plugins: [new ExpirationPlugin({ maxEntries: 16 })],
       }),
     },
     ...defaultCache,
   ],
+});
+
+// The page that registers the SW was loaded before the SW existed, so `/`
+// would only be cached on the next visit. Cache it now, so the installed app
+// opens offline from the start. A failed fetch must not block precaching.
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches
+      .open(PAGES_CACHE)
+      .then((cache) => cache.add("/"))
+      .catch(() => {}),
+  );
 });
 
 serwist.addEventListeners();

@@ -118,7 +118,9 @@ export default function MealPlanSettingsDialog() {
           Edit settings
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      {/* Below the status bar in the installed iOS app, where the page runs
+          under it (black-translucent); the inset is 0 in the browser. */}
+      <DialogContent className="top-[max(0.75rem,env(safe-area-inset-top))] max-h-[calc(100dvh-0.75rem-max(0.75rem,env(safe-area-inset-top)))]">
         <DialogHeader>
           <DialogTitle>Meal plan settings</DialogTitle>
           <DialogDescription>

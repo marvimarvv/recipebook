@@ -106,12 +106,11 @@ npm run start
 
 ## PWA Features
 
-The app includes full PWA support:
-
-- Offline functionality
 - Installable on mobile and desktop
-- Service worker for caching
-- Manifest for app icons and splash screens
+- Opens offline with your settings and last generated week; generating needs a connection
+- The service worker runs only in production builds (`pnpm build && pnpm start`)
+
+Details, iOS specifics and how to test: [PWA_COMPATIBILITY.md](PWA_COMPATIBILITY.md).
 
 ## Project Structure
 

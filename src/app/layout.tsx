@@ -20,13 +20,18 @@ export const metadata: Metadata = {
   title: "RecipeBook - Your AI Meal Planner",
   description:
     "A PWA that lets you enter your nutrition preferences and leverages AI to generate personalized recipes and meal plans",
-  manifest: "/manifest.json",
+  // The manifest comes from src/app/manifest.ts (Next links it itself).
+  // black-translucent lets the mesh run under the status bar in the installed
+  // iOS app; pages and overlays pad their top by env(safe-area-inset-top).
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
     title: "RecipeBook",
   },
   icons: {
+    icon: [
+      { url: "/icons/icon-192x192.png", sizes: "192x192", type: "image/png" },
+    ],
     apple: [
       {
         url: "/icons/apple-touch-icon.png",
@@ -40,18 +45,18 @@ export const metadata: Metadata = {
       },
     ],
   },
+  // appleWebApp already emits mobile-web-app-capable and the status bar
+  // style; only the legacy Apple tag is missing from Next's output.
   other: {
     "apple-mobile-web-app-capable": "yes",
-    "apple-mobile-web-app-status-bar-style": "default",
-    "mobile-web-app-capable": "yes",
   },
 };
 
+// No maximumScale/userScalable: they block pinch zoom on Android (WCAG
+// 1.4.4). Text inputs are 16px on mobile so iOS doesn't zoom on focus.
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
   themeColor: "#f06f19",
 };
