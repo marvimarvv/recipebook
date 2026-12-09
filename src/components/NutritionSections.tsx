@@ -105,7 +105,7 @@ export function useNutritionSections(): StepSections {
 type NutritionSectionsProps = WizardStepProps & SectionedStepNavigationProps;
 
 // The onboarding wizard's "Nutrition goals" step, split into the same
-// tab/accordion sections as the "Food preferences" step. The meal-plan
+// tab/accordion sections as the "Food preferences" step. The week plan
 // settings dialog keeps the card layout in NutritionSettings.
 export default function NutritionSections({
   onRegisterAction,

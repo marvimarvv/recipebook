@@ -70,7 +70,7 @@ export default function FoodMorphLoader({
   return (
     <div
       role="img"
-      aria-label="Generating meal plan"
+      aria-label="Generating week plan"
       className="relative mx-auto mb-6 h-24 w-24"
     >
       <div

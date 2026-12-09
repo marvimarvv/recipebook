@@ -49,7 +49,7 @@ export default function Home() {
   }
 
   // Both branches keep the Recap at the same position so it survives the
-  // switch from the wizard to the meal plan, which happens behind it.
+  // switch from the wizard to the Week plan, which happens behind it.
   const recap = <Recap onFinish={() => setActiveTab("generate")} />;
 
   if (!hasCompletedOnboarding) {

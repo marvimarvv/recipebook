@@ -19,7 +19,7 @@ import SectionedStep, {
   type SectionedStepNavigationProps,
   type StepSections,
 } from "@/components/SectionedStep";
-import { MAIN_MEALS, caloriesPerMeal } from "@/lib/mealPlan";
+import { MAIN_MEALS, calorieTargets } from "@/lib/meals";
 import { useStore } from "@/store/useStore";
 import { WizardStepProps } from "@/types";
 
@@ -42,13 +42,8 @@ const [COOKING_LEVEL_INDEX, MEALS_INDEX, SNACKS_INDEX] = [0, 1, 2];
  * opt-in prompt was answered, the Recap always (via `emptyLabel`).
  */
 export function useFineTuneSections(): StepSections {
-  const {
-    cookingLevel,
-    mealPlan,
-    dailyCalories,
-    setCookingLevel,
-    setMealPlan,
-  } = useMealSettings();
+  const { cookingLevel, meals, dailyCalories, setCookingLevel, setMeals } =
+    useMealSettings();
 
   return {
     sections: SECTIONS,
@@ -61,24 +56,21 @@ export function useFineTuneSections(): StepSections {
       if (index === MEALS_INDEX) {
         return (
           <div className="space-y-4">
-            <MealToggles mealPlan={mealPlan} onChange={setMealPlan} />
-            <CaloriesPerMealHint
-              dailyCalories={dailyCalories}
-              mealPlan={mealPlan}
-            />
+            <MealToggles meals={meals} onChange={setMeals} />
+            <CaloriesPerMealHint dailyCalories={dailyCalories} meals={meals} />
           </div>
         );
       }
-      return mealPlan.snacks ? (
+      return meals.snacks ? (
         <div className="space-y-4">
           <SnackStepper
-            count={mealPlan.snackCount}
-            onChange={(snackCount) => setMealPlan({ snackCount })}
+            count={meals.snackCount}
+            onChange={(snackCount) => setMeals({ snackCount })}
           />
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setMealPlan({ snacks: false })}
+            onClick={() => setMeals({ snacks: false })}
           >
             Remove snacks
           </Button>
@@ -89,7 +81,7 @@ export function useFineTuneSections(): StepSections {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setMealPlan({ snacks: true })}
+            onClick={() => setMeals({ snacks: true })}
           >
             Add snacks
           </Button>
@@ -99,15 +91,17 @@ export function useFineTuneSections(): StepSections {
     getSummary: (index) => {
       if (index === COOKING_LEVEL_INDEX) return capitalize(cookingLevel);
       if (index === MEALS_INDEX) {
-        const meals = MAIN_MEALS.filter((meal) => mealPlan[meal])
-          .map(capitalize)
-          .join(", ");
-        return `${meals} · ≈ ${caloriesPerMeal(dailyCalories, mealPlan)} cal`;
+        const activeMeals = MAIN_MEALS.filter((meal) => meals[meal]);
+        const targets = calorieTargets(dailyCalories, meals);
+        const calories = activeMeals.map((meal) => targets[meal] ?? 0);
+        const [low, high] = [Math.min(...calories), Math.max(...calories)];
+        const range = low === high ? `≈ ${low}` : `${low}–${high}`;
+        return `${activeMeals.map(capitalize).join(", ")} · ${range} cal`;
       }
-      if (!mealPlan.snacks) return null;
-      return `${mealPlan.snackCount} ${mealPlan.snackCount === 1 ? "snack" : "snacks"}`;
+      if (!meals.snacks) return null;
+      return `${meals.snackCount} ${meals.snackCount === 1 ? "snack" : "snacks"}`;
     },
-    hasValue: (index) => index !== SNACKS_INDEX || mealPlan.snacks,
+    hasValue: (index) => index !== SNACKS_INDEX || meals.snacks,
     emptyLabel: (index) => (index === SNACKS_INDEX ? "No snacks" : "None"),
   };
 }
@@ -115,7 +109,7 @@ export function useFineTuneSections(): StepSections {
 type AdditionalSectionsProps = WizardStepProps & SectionedStepNavigationProps;
 
 // The onboarding wizard's "Fine-tune" step, split into the same tab/accordion
-// sections as the earlier steps. The meal-plan settings dialog keeps the card
+// sections as the earlier steps. The week plan settings dialog keeps the card
 // layout in AdditionalSettings.
 export default function AdditionalSections({
   onRegisterAction,
@@ -123,7 +117,7 @@ export default function AdditionalSections({
   onProgressChange: onProgressChangeProp,
   ...navigation
 }: AdditionalSectionsProps) {
-  const { setMealPlan, reset } = useMealSettings();
+  const { setMeals, reset } = useMealSettings();
   const { sections, renderContent, getSummary, hasValue } =
     useFineTuneSections();
   const dispatchRecap = useStore((state) => state.dispatchRecap);
@@ -166,11 +160,11 @@ export default function AdditionalSections({
         hasValue={hasValue}
         nextStepLabel="Generate My Week"
         optInNoLabel="No snacks"
-        onOptInYes={() => setMealPlan({ snacks: true })}
+        onOptInYes={() => setMeals({ snacks: true })}
         // The last step has no next step to move on to: "No snacks" opens the
         // Recap, the week is generated from there.
         onOptInNo={() => {
-          setMealPlan({ snacks: false });
+          setMeals({ snacks: false });
           dispatchRecap("open");
         }}
       />

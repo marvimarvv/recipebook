@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   AnimatePresence,
   MotionConfig,
@@ -18,7 +18,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import FoodMorphLoader from "@/components/FoodMorphLoader";
 import FoodBurst, {
   FOOD_BURST_MS,
@@ -33,16 +32,16 @@ import {
 import { useFoodPreferenceSections } from "@/components/PreferenceCategoryCards";
 import { useNutritionSections } from "@/components/NutritionSections";
 import { useFineTuneSections } from "@/components/AdditionalSections";
-import { useMealPlanGeneration } from "@/hooks/useMealPlanGeneration";
+import { useWeekPlanGeneration } from "@/hooks/useWeekPlanGeneration";
 import { checkMistralAPI } from "@/lib/mistral";
 import { canCloseRecap, remainingHoldMs } from "@/lib/recap";
 import { cn } from "@/lib/utils";
-import { useStore } from "@/store/useStore";
+import { useStore, type GenerationStage } from "@/store/useStore";
 
 // The generating view stays up at least this long so it never just flashes
 // (the fallback generator can finish almost instantly).
 const MIN_GENERATING_MS = 2000;
-// "Your week is ready" beat before the Recap fades out over the meal plan.
+// "Your week is ready" beat before the Recap fades out over the Week plan.
 const READY_MS = 700;
 
 const wait = (ms: number) =>
@@ -50,7 +49,7 @@ const wait = (ms: number) =>
 
 interface RecapProps {
   // Called once the week is ready, right before the Recap fades out over the
-  // meal plan.
+  // Week plan.
   onFinish: () => void;
 }
 
@@ -103,7 +102,7 @@ function RecapContent({ onFinish }: RecapProps) {
   const completeOnboarding = useStore((state) => state.completeOnboarding);
   const setGenerationError = useStore((state) => state.setGenerationError);
   const nutritionSettings = useStore((state) => state.nutritionSettings);
-  const { generateWeek, resetGeneration } = useMealPlanGeneration();
+  const { generateWeek, resetGeneration } = useWeekPlanGeneration();
   const abortRef = useRef<AbortController | null>(null);
   const prefersReducedMotion = useReducedMotion();
 
@@ -137,13 +136,15 @@ function RecapContent({ onFinish }: RecapProps) {
     };
   }, []);
 
-  const handleClose = () => {
+  // Store actions are stable, so this changes only with the phase, and the
+  // Escape listener below re-subscribes only then.
+  const handleClose = useCallback(() => {
     if (phase === "generating") {
       abortRef.current?.abort();
       resetGeneration();
     }
     dispatchRecap("close");
-  };
+  }, [phase, resetGeneration, dispatchRecap]);
 
   useEffect(() => {
     if (!canCloseRecap(phase)) return;
@@ -152,7 +153,7 @@ function RecapContent({ onFinish }: RecapProps) {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [phase, dispatchRecap]);
+  }, [phase, handleClose]);
 
   const toggleStep = (index: number) => {
     setExpandedStep((current) => (current === index ? null : index));
@@ -190,7 +191,7 @@ function RecapContent({ onFinish }: RecapProps) {
     if (signal.aborted) return;
     dispatchRecap("generated");
     await wait(READY_MS);
-    // Mount the meal plan behind the Recap, then fade the Recap out over it.
+    // Mount the Week plan behind the Recap, then fade the Recap out over it.
     completeOnboarding();
     onFinish();
     dispatchRecap("left");
@@ -287,6 +288,7 @@ function RecapContent({ onFinish }: RecapProps) {
                   key="generating"
                   morphId="recap-generate"
                   ready={phase === "leaving"}
+                  stage={generation.stage}
                   currentDay={generation.currentDay}
                   totalDays={generation.totalDays}
                 />
@@ -486,6 +488,7 @@ export function GeneratingView({
   title,
   morphId,
   className,
+  stage,
   currentDay,
   totalDays,
 }: {
@@ -495,9 +498,15 @@ export function GeneratingView({
   // Shared layoutId with the button that morphs into the loader (the Recap's).
   morphId?: string;
   className?: string;
+  stage: GenerationStage;
+  // Day plans finished so far.
   currentDay: number;
   totalDays: number;
 }) {
+  const labelId = useId();
+  // The Week menu counts as the first step, then one step per Day plan.
+  const stepsDone = (stage === "days" ? 1 : 0) + currentDay;
+
   return (
     <motion.div
       className={cn(
@@ -529,10 +538,19 @@ export function GeneratingView({
             {ready ? "Your week is ready!" : (title ?? "Cooking up your week…")}
           </motion.h3>
         </AnimatePresence>
-        <p className="mb-4 text-sm text-muted-foreground">
-          Day {currentDay} of {totalDays} done
+        <p id={labelId} className="mb-4 text-sm text-muted-foreground">
+          {stage === "menu"
+            ? "Planning your week’s menu…"
+            : `${currentDay} of ${totalDays} days done`}
         </p>
-        <Progress value={(currentDay / totalDays) * 100} />
+        {/* Native progress: no JS writes its fill. It steps without a slide,
+            so there's no movement to drop under reduced motion. */}
+        <progress
+          aria-labelledby={labelId}
+          max={totalDays + 1}
+          value={stepsDone}
+          className="block h-2 w-full appearance-none overflow-hidden rounded-full border-0 bg-muted [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary"
+        />
       </div>
     </motion.div>
   );

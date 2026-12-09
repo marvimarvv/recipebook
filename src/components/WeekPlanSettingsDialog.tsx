@@ -75,7 +75,7 @@ function useRecipeOptionSections(): StepSections {
   };
 }
 
-export default function MealPlanSettingsDialog() {
+export default function WeekPlanSettingsDialog() {
   const groups: {
     id: string;
     title: string;
@@ -122,9 +122,9 @@ export default function MealPlanSettingsDialog() {
           under it (black-translucent); the inset is 0 in the browser. */}
       <DialogContent className="top-[max(0.75rem,env(safe-area-inset-top))] max-h-[calc(100dvh-0.75rem-max(0.75rem,env(safe-area-inset-top)))]">
         <DialogHeader>
-          <DialogTitle>Meal plan settings</DialogTitle>
+          <DialogTitle>Week plan settings</DialogTitle>
           <DialogDescription>
-            Update the preferences and nutrition goals used for your next meal
+            Update the preferences and nutrition goals used for your next week
             plan.
           </DialogDescription>
         </DialogHeader>

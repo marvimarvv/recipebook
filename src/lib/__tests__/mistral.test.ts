@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { generateDayMealPlan, retryDelayMs } from "../mistral";
+import { generateDayPlan, generateWeekMenu, retryDelayMs } from "../mistral";
 import type { NutritionSettings, UserPreferences } from "@/types";
 
 const args = [
@@ -13,7 +13,7 @@ function json(data: unknown, status = 200, headers?: HeadersInit) {
   return new Response(JSON.stringify(data), { status, headers });
 }
 
-describe("generateDayMealPlan", () => {
+describe("generateDayPlan", () => {
   const fetchMock = vi.fn();
 
   beforeEach(() => {
@@ -34,12 +34,12 @@ describe("generateDayMealPlan", () => {
           "retry-after": "1",
         }),
       )
-      .mockResolvedValueOnce(json({ day: { meals: { lunch: [] } } }));
+      .mockResolvedValueOnce(json({ day: { recipes: [] } }));
 
-    const promise = generateDayMealPlan(...args);
+    const promise = generateDayPlan(...args);
     await vi.runAllTimersAsync();
 
-    await expect(promise).resolves.toEqual({ meals: { lunch: [] } });
+    await expect(promise).resolves.toEqual({ recipes: [] });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -48,7 +48,7 @@ describe("generateDayMealPlan", () => {
       json({ error: "Unauthorized", retryable: false }, 502),
     );
 
-    const promise = generateDayMealPlan(...args);
+    const promise = generateDayPlan(...args);
     const assertion = expect(promise).rejects.toThrow("Unauthorized");
     await vi.runAllTimersAsync();
     await assertion;
@@ -60,13 +60,52 @@ describe("generateDayMealPlan", () => {
       json({ error: "AI response was truncated", retryable: true }, 502),
     );
 
-    const promise = generateDayMealPlan(...args);
+    const promise = generateDayPlan(...args);
     const assertion = expect(promise).rejects.toThrow(
       "AI response was truncated",
     );
     await vi.runAllTimersAsync();
     await assertion;
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("generateWeekMenu", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    fetchMock.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks the menu route and returns the Week menu", async () => {
+    fetchMock.mockResolvedValue(json({ menu: { days: [] } }));
+
+    await expect(
+      generateWeekMenu({} as UserPreferences, {} as NutritionSettings),
+    ).resolves.toEqual({ days: [] });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/generate/menu");
+  });
+
+  it("tries only twice, since the Day plans can do without it", async () => {
+    fetchMock.mockImplementation(async () =>
+      json({ error: "Mistral request timed out", retryable: true }, 504),
+    );
+
+    const promise = generateWeekMenu(
+      {} as UserPreferences,
+      {} as NutritionSettings,
+    );
+    const assertion = expect(promise).rejects.toThrow("timed out");
+    await vi.runAllTimersAsync();
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

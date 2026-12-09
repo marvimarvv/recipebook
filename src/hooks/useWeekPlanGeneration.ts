@@ -3,7 +3,11 @@
 import { useCallback, useMemo } from "react";
 import { useStore } from "@/store/useStore";
 import { NutritionSettings, UserPreferences } from "@/types";
-import { generateDayMealPlan, GenerationOptions } from "@/lib/mistral";
+import {
+  generateDayPlan,
+  generateWeekMenu,
+  type GenerationOptions,
+} from "@/lib/mistral";
 import { DAYS_PER_WEEK, generateWeekPlan } from "@/lib/weekGeneration";
 
 // Builds a snapshot string of everything that influences the generated plan,
@@ -16,18 +20,19 @@ export function buildGenerationSnapshot(
   return JSON.stringify({ preferences, nutritionSettings, options });
 }
 
-export function useMealPlanGeneration() {
+export function useWeekPlanGeneration() {
   const preferences = useStore((state) => state.preferences);
   const nutritionSettings = useStore((state) => state.nutritionSettings);
   const options = useStore((state) => state.generationOptions);
   const generation = useStore((state) => state.generation);
   const startGeneration = useStore((state) => state.startGeneration);
+  const setMenuDone = useStore((state) => state.setMenuDone);
   const setGenerationProgress = useStore(
     (state) => state.setGenerationProgress,
   );
   const setGenerationResult = useStore((state) => state.setGenerationResult);
   const resetGeneration = useStore((state) => state.resetGeneration);
-  const addWeekMealPlan = useStore((state) => state.addWeekMealPlan);
+  const addWeekPlan = useStore((state) => state.addWeekPlan);
   const addToast = useStore((state) => state.addToast);
 
   const isStale = useMemo(() => {
@@ -48,19 +53,24 @@ export function useMealPlanGeneration() {
     async (useAI: boolean, signal?: AbortSignal) => {
       startGeneration(DAYS_PER_WEEK);
 
-      const { plan, failedDays } = await generateWeekPlan({
+      const { plan, failedDays, menuError } = await generateWeekPlan({
         nutritionSettings,
         today: new Date(),
+        fetchMenu: useAI
+          ? () => generateWeekMenu(preferences, nutritionSettings)
+          : undefined,
         fetchDay: useAI
-          ? (dayLabel) =>
-              generateDayMealPlan(
+          ? (dayLabel, dishes) =>
+              generateDayPlan(
                 preferences,
                 nutritionSettings,
                 options,
                 dayLabel,
+                dishes,
               )
           : undefined,
         signal,
+        onMenuDone: setMenuDone,
         onDayDone: setGenerationProgress,
       });
 
@@ -70,6 +80,10 @@ export function useMealPlanGeneration() {
         options,
       );
       setGenerationResult(plan, snapshot);
+
+      // Without the Week menu the days still came from Mistral, only with
+      // less variety; that's not worth a warning of its own.
+      if (menuError) console.warn("Week menu failed:", menuError);
 
       if (failedDays.length > 0) {
         failedDays.forEach(({ day, error }) =>
@@ -86,8 +100,8 @@ export function useMealPlanGeneration() {
         });
       } else {
         addToast({
-          title: "Weekly Meal Plan Generated",
-          description: "Your personalized 7-day meal plan is ready!",
+          title: "Week plan ready",
+          description: "Your personalized 7-day plan is ready!",
           type: "success",
         });
       }
@@ -99,27 +113,28 @@ export function useMealPlanGeneration() {
       nutritionSettings,
       options,
       startGeneration,
+      setMenuDone,
       setGenerationProgress,
       setGenerationResult,
       addToast,
     ],
   );
 
-  const saveWeekMealPlan = useCallback(() => {
+  const saveWeekPlan = useCallback(() => {
     if (!generation.result) return;
-    addWeekMealPlan(generation.result);
+    addWeekPlan(generation.result);
     addToast({
-      title: "Meal Plan Saved",
-      description: "Your weekly meal plan has been saved to your collection.",
+      title: "Week plan saved",
+      description: "Your Week plan has been saved to your collection.",
       type: "success",
     });
-  }, [generation.result, addWeekMealPlan, addToast]);
+  }, [generation.result, addWeekPlan, addToast]);
 
   return {
     generation,
     isStale,
     generateWeek,
     resetGeneration,
-    saveWeekMealPlan,
+    saveWeekPlan,
   };
 }

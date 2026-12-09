@@ -14,16 +14,16 @@ import {
 import {
   MAIN_MEALS,
   MAX_SNACKS,
-  caloriesPerMeal,
+  calorieTargets,
   canToggleOffMeal,
   countDailyMeals,
   type MainMeal,
-} from "@/lib/mealPlan";
+  type MealSettings,
+} from "@/lib/meals";
 import { useStore } from "@/store/useStore";
-import { NutritionSettings, StepHeaderAction, UserPreferences } from "@/types";
+import { StepHeaderAction, UserPreferences } from "@/types";
 
 type CookingLevel = UserPreferences["cookingLevel"];
-type MealPlanSettings = NutritionSettings["mealPlan"];
 
 export const COOKING_LEVELS: CookingLevel[] = [
   "beginner",
@@ -31,7 +31,7 @@ export const COOKING_LEVELS: CookingLevel[] = [
   "advanced",
 ];
 
-export const DEFAULT_MEAL_PLAN: MealPlanSettings = {
+export const DEFAULT_MEALS: MealSettings = {
   breakfast: true,
   lunch: true,
   dinner: true,
@@ -44,38 +44,38 @@ export function capitalize(value: string): string {
 }
 
 // Store actions shared by the dialog cards and the wizard's sections. Every
-// meal plan change keeps the derived "meals per day" in sync.
+// change to the Meals and Snacks keeps the derived "meals per day" in sync.
 export function useMealSettings() {
   const preferences = useStore((state) => state.preferences);
   const setPreferences = useStore((state) => state.setPreferences);
   const nutritionSettings = useStore((state) => state.nutritionSettings);
   const setNutritionSettings = useStore((state) => state.setNutritionSettings);
 
-  const setMealPlan = (changes: Partial<MealPlanSettings>) => {
-    const mealPlan = { ...nutritionSettings.mealPlan, ...changes };
-    setNutritionSettings((prev) => ({ ...prev, mealPlan }));
+  const setMeals = (changes: Partial<MealSettings>) => {
+    const meals = { ...nutritionSettings.meals, ...changes };
+    setNutritionSettings((prev) => ({ ...prev, meals }));
     setPreferences((prev) => ({
       ...prev,
-      mealFrequency: countDailyMeals(mealPlan),
+      mealFrequency: countDailyMeals(meals),
     }));
   };
 
   return {
     cookingLevel: preferences.cookingLevel,
-    mealPlan: nutritionSettings.mealPlan,
+    meals: nutritionSettings.meals,
     dailyCalories: nutritionSettings.dailyCalories,
     setCookingLevel: (cookingLevel: CookingLevel) =>
       setPreferences((prev) => ({ ...prev, cookingLevel })),
-    setMealPlan,
+    setMeals,
     reset: () => {
       setPreferences((prev) => ({
         ...prev,
         cookingLevel: "intermediate",
-        mealFrequency: countDailyMeals(DEFAULT_MEAL_PLAN),
+        mealFrequency: countDailyMeals(DEFAULT_MEALS),
       }));
       setNutritionSettings((prev) => ({
         ...prev,
-        mealPlan: DEFAULT_MEAL_PLAN,
+        meals: DEFAULT_MEALS,
       }));
     },
   };
@@ -107,13 +107,13 @@ export function CookingLevelPicker({
 // Breakfast/lunch/dinner toggles; the last active meal can't be switched off.
 // `children` render as extra toggles in the same grid.
 export function MealToggles({
-  mealPlan,
+  meals,
   onChange,
   className = "grid grid-cols-3 gap-2",
   children,
 }: {
-  mealPlan: MealPlanSettings;
-  onChange: (changes: Partial<MealPlanSettings>) => void;
+  meals: MealSettings;
+  onChange: (changes: Partial<MealSettings>) => void;
   className?: string;
   children?: ReactNode;
 }) {
@@ -122,10 +122,10 @@ export function MealToggles({
       {MAIN_MEALS.map((meal: MainMeal) => (
         <Button
           key={meal}
-          variant={mealPlan[meal] ? "default" : "outline"}
-          disabled={!canToggleOffMeal(mealPlan, meal)}
-          aria-pressed={mealPlan[meal]}
-          onClick={() => onChange({ [meal]: !mealPlan[meal] })}
+          variant={meals[meal] ? "default" : "outline"}
+          disabled={!canToggleOffMeal(meals, meal)}
+          aria-pressed={meals[meal]}
+          onClick={() => onChange({ [meal]: !meals[meal] })}
         >
           {capitalize(meal)}
         </Button>
@@ -173,20 +173,35 @@ export function SnackStepper({
   );
 }
 
+// The Calories per meal of each Meal that is on, and of every Snack.
 export function CaloriesPerMealHint({
   dailyCalories,
-  mealPlan,
+  meals,
 }: {
   dailyCalories: number;
-  mealPlan: MealPlanSettings;
+  meals: MealSettings;
 }) {
+  const targets = calorieTargets(dailyCalories, meals);
+  const items = [
+    ...MAIN_MEALS.filter((meal) => targets[meal] !== undefined).map((meal) => ({
+      label: capitalize(meal),
+      calories: targets[meal],
+      suffix: "cal",
+    })),
+    ...(targets.snack !== undefined
+      ? [{ label: "Snacks", calories: targets.snack, suffix: "cal each" }]
+      : []),
+  ];
+
   return (
-    <p className="text-sm text-muted-foreground">
-      Each meal should contain approximately{" "}
-      <span className="font-medium text-foreground">
-        {caloriesPerMeal(dailyCalories, mealPlan)} calories
-      </span>
-      {mealPlan.snacks && mealPlan.snackCount > 0 && " (snacks included)"}
+    <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground tabular-nums">
+      {items.map(({ label, calories, suffix }) => (
+        <span key={label} className="whitespace-nowrap">
+          {label} ≈{" "}
+          <span className="font-medium text-foreground">{calories}</span>{" "}
+          {suffix}
+        </span>
+      ))}
     </p>
   );
 }
@@ -197,7 +212,7 @@ interface AdditionalSettingsProps {
   onRegisterAction?: (action: StepHeaderAction | null) => void;
 }
 
-// Card layout used by the meal-plan settings dialog. The onboarding wizard's
+// Card layout used by the week plan settings dialog. The onboarding wizard's
 // "Fine-tune" step uses the sectioned AdditionalSections instead.
 export default function AdditionalSettings({
   hideHeader,
@@ -206,10 +221,10 @@ export default function AdditionalSettings({
 }: AdditionalSettingsProps = {}) {
   const {
     cookingLevel,
-    mealPlan,
+    meals,
     dailyCalories,
     setCookingLevel,
-    setMealPlan,
+    setMeals,
     reset,
   } = useMealSettings();
 
@@ -249,46 +264,43 @@ export default function AdditionalSettings({
         </CardContent>
       </Card>
 
-      {/* Meal Plan Settings */}
+      {/* Meals and Snacks */}
       <Card className={compact ? "shadow-none" : undefined}>
         <CardHeader className={compact ? "p-4 pb-2" : undefined}>
-          <CardTitle>Meal Plan Settings</CardTitle>
+          <CardTitle>Meals</CardTitle>
           <CardDescription>
-            Configure which meals to include in your daily plan
+            Choose the meals and snacks of every day
           </CardDescription>
         </CardHeader>
         <CardContent className={compact ? "space-y-4 p-4 pt-2" : "space-y-4"}>
           <MealToggles
-            mealPlan={mealPlan}
-            onChange={setMealPlan}
+            meals={meals}
+            onChange={setMeals}
             className="grid grid-cols-2 gap-4 md:grid-cols-4"
           >
             <Button
-              variant={mealPlan.snacks ? "default" : "outline"}
-              aria-pressed={mealPlan.snacks}
-              onClick={() => setMealPlan({ snacks: !mealPlan.snacks })}
+              variant={meals.snacks ? "default" : "outline"}
+              aria-pressed={meals.snacks}
+              onClick={() => setMeals({ snacks: !meals.snacks })}
             >
               Snacks
             </Button>
           </MealToggles>
 
-          {mealPlan.snacks && (
+          {meals.snacks && (
             <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               className="border-t pt-4"
             >
               <SnackStepper
-                count={mealPlan.snackCount}
-                onChange={(snackCount) => setMealPlan({ snackCount })}
+                count={meals.snackCount}
+                onChange={(snackCount) => setMeals({ snackCount })}
               />
             </motion.div>
           )}
 
-          <CaloriesPerMealHint
-            dailyCalories={dailyCalories}
-            mealPlan={mealPlan}
-          />
+          <CaloriesPerMealHint dailyCalories={dailyCalories} meals={meals} />
         </CardContent>
       </Card>
     </motion.div>

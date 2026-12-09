@@ -8,7 +8,7 @@ export type RecapPhase =
   | "celebrating" // food burst out of the button, before generation starts
   | "generating"
   | "error"
-  | "leaving"; // week is ready, the Recap fades out over the meal plan
+  | "leaving"; // week is ready, the Recap fades out over the Week plan
 
 export type RecapEvent =
   | "open"

@@ -70,4 +70,26 @@ The total number of Meals plus Snacks in a day. Derived from those choices, neve
 _Avoid_: meal frequency (in user-facing copy)
 
 **Calories per meal**
-Daily calories split evenly across all Meals and Snacks of a day.
+The calorie target of one Meal or Snack. Each Snack gets 10% of Daily calories; the Meals share the rest as breakfast 25 : lunch 35 : dinner 40, counting only the Meals that are on.
+_Avoid_: even split, calories per serving
+
+**Ingredient**
+One line of a recipe: an amount, a unit (g, ml, piece, tsp or tbsp), a name, and the calories, protein, carbs and fat of that amount. A recipe's nutrition is the sum of its Ingredients. Only "to taste" items such as salt have no amount.
+
+## Week plan
+
+**Week plan**
+The seven Day plans, Monday to Sunday, generated together from the Recap.
+_Avoid_: weekly meal plan, meal plan, week meal plan
+
+**Day plan**
+One day of a Week plan: a recipe for each of its Meals and Snacks, each one Portion and sized to its Calories per meal.
+_Avoid_: meal plan, daily plan
+
+**Week menu**
+The dish for every Meal and Snack of the whole week, planned before the Day plans so that dishes don't repeat. Each Day plan turns its day's dishes into recipes.
+_Avoid_: menu plan, dish list
+
+**Mock day**
+A Day plan filled with fixed sample recipes because generating that day failed.
+_Avoid_: fallback day, placeholder day

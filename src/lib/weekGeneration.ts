@@ -1,17 +1,38 @@
-// Builds a week of meal plans, one day at a time. Each day comes from Mistral
-// when `fetchDay` is given and falls back to mock data when that day fails.
+// Builds a Week plan: first the Week menu (every dish of the week, planned
+// together so none repeat), then the seven Day plans in parallel, each given
+// its day of the menu. Every recipe's Portion is fitted to its Calories per
+// meal; a Day plan with a recipe too far off, or a Meal missing, is asked for
+// once more. A day that still fails becomes a Mock day.
 // Kept free of React and the store so it can be unit tested in isolation;
-// useMealPlanGeneration wires it to the store and the toasts.
+// useWeekPlanGeneration wires it to the store and the toasts.
+// See docs/adr/0001-week-menu-then-parallel-day-plans.md.
 
 import {
+  INGREDIENT_UNITS,
   WEEKDAY_LABELS,
+  type DayPlan,
   type GeneratedRecipe,
-  type MealPlan,
+  type Ingredient,
+  type IngredientUnit,
+  type Nutrition,
   type NutritionSettings,
-  type WeekMealPlan,
+  type WeekMenu,
+  type WeekMenuDay,
+  type WeekPlan,
 } from "../types";
-import { caloriesPerMeal } from "./mealPlan";
-import type { RawDayMealPlan, RawGeneratedRecipe } from "./mistral";
+import type { RawDayPlan, RawGeneratedRecipe } from "./generationApi";
+import {
+  MAIN_MEALS,
+  calorieTargets,
+  type CalorieTargets,
+  type MealSettings,
+} from "./meals";
+import {
+  fitPortion,
+  recipeNutrition,
+  roundNutrition,
+  sumNutrition,
+} from "./portions";
 
 export interface FailedDay {
   day: string;
@@ -19,80 +40,244 @@ export interface FailedDay {
 }
 
 export interface WeekGeneration {
-  plan: WeekMealPlan;
-  // Days that used mock data because Mistral failed for them.
+  plan: WeekPlan;
+  // Days that became Mock days because Mistral failed for them.
   failedDays: FailedDay[];
+  // Why the Week menu failed, if it did; the days then ran without it.
+  menuError?: string;
 }
 
-type Nutrition = MealPlan["totalNutrition"];
+type Meals = DayPlan["meals"];
+type MealType = GeneratedRecipe["mealType"];
 
 export const DAYS_PER_WEEK = 7;
 
 export async function generateWeekPlan({
   nutritionSettings,
   today,
+  fetchMenu,
   fetchDay,
   signal,
+  onMenuDone,
   onDayDone,
 }: {
   nutritionSettings: NutritionSettings;
   today: Date;
-  // Asks Mistral for one day. Leave it out to build every day from mock data.
-  fetchDay?: (dayLabel: string) => Promise<RawDayMealPlan | null>;
+  // Asks Mistral for the Week menu. Only used together with fetchDay.
+  fetchMenu?: () => Promise<WeekMenu>;
+  // Asks Mistral for one Day plan. Leave it out to build Mock days only.
+  fetchDay?: (
+    dayLabel: string,
+    dishes: WeekMenuDay | null,
+  ) => Promise<RawDayPlan>;
   signal?: AbortSignal;
-  // Called with the number of finished days after each day.
+  // Called once the Week menu is done (or skipped).
+  onMenuDone?: () => void;
+  // Called with the number of finished days after each day, in any order.
   onDayDone?: (daysDone: number) => void;
 }): Promise<WeekGeneration> {
+  signal?.throwIfAborted();
   const weekStartDate = startOfWeek(today);
-  const days: MealPlan[] = [];
-  const failedDays: FailedDay[] = [];
+  const { meals: mealSettings, dailyCalories } = nutritionSettings;
+  const targets = calorieTargets(dailyCalories, mealSettings);
 
-  for (let i = 0; i < DAYS_PER_WEEK; i++) {
-    signal?.throwIfAborted();
-    const dayDate = addDays(weekStartDate, i);
-    const dayLabel = WEEKDAY_LABELS[i];
-    let mealsByType: Record<string, RawGeneratedRecipe[]> | undefined;
-
-    if (fetchDay) {
-      try {
-        const day = await fetchDay(dayLabel);
-        mealsByType = day?.meals;
-        if (!mealsByType) throw new Error("Empty response");
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        failedDays.push({ day: dayLabel, error: message });
-        mealsByType = undefined;
-      }
+  let menu: WeekMenu | null = null;
+  let menuError: string | undefined;
+  if (fetchDay && fetchMenu) {
+    try {
+      menu = await fetchMenu();
+    } catch (error) {
+      menuError = errorMessage(error);
     }
-
-    const meals = mealsByType
-      ? toGeneratedRecipes(mealsByType)
-      : buildMockDay(nutritionSettings, i);
-
-    days.push({
-      id: `${dayDate.getTime()}`,
-      date: dayDate,
-      meals,
-      totalNutrition: sumNutrition(
-        Object.values(meals).flatMap((recipes) =>
-          (recipes ?? []).map((recipe) => recipe.nutrition),
-        ),
-      ),
-    });
-
-    signal?.throwIfAborted();
-    onDayDone?.(i + 1);
   }
+  signal?.throwIfAborted();
+  onMenuDone?.();
+
+  const failedDays: FailedDay[] = [];
+  let daysDone = 0;
+
+  const days = await Promise.all(
+    WEEKDAY_LABELS.map(async (dayLabel, index): Promise<DayPlan> => {
+      let meals: Meals;
+      if (fetchDay) {
+        const dishes = menu?.days.find((day) => day.day === dayLabel) ?? null;
+        try {
+          meals = await fetchFittedDay(
+            () => fetchDay(dayLabel, dishes),
+            mealSettings,
+            targets,
+          );
+        } catch (error) {
+          failedDays.push({ day: dayLabel, error: errorMessage(error) });
+          meals = buildMockDay(nutritionSettings, index);
+        }
+      } else {
+        meals = buildMockDay(nutritionSettings, index);
+      }
+
+      if (!signal?.aborted) onDayDone?.(++daysDone);
+
+      const dayDate = addDays(weekStartDate, index);
+      return {
+        id: `${dayDate.getTime()}`,
+        date: dayDate,
+        meals,
+        totalNutrition: roundNutrition(
+          sumNutrition(
+            Object.values(meals).flatMap((recipes) =>
+              (recipes ?? []).map((recipe) => recipe.nutrition),
+            ),
+          ),
+        ),
+      };
+    }),
+  );
+  signal?.throwIfAborted();
+
+  const weekdayIndex = (day: string) =>
+    (WEEKDAY_LABELS as readonly string[]).indexOf(day);
+  failedDays.sort((a, b) => weekdayIndex(a.day) - weekdayIndex(b.day));
 
   return {
     plan: {
       id: Date.now().toString(),
       weekStartDate,
       days,
-      totalNutrition: sumNutrition(days.map((day) => day.totalNutrition)),
+      totalNutrition: roundNutrition(
+        sumNutrition(days.map((day) => day.totalNutrition)),
+      ),
     },
     failedDays,
+    menuError,
   };
+}
+
+// Fetches a Day plan and fits every recipe to its target. If a Meal is
+// missing or a recipe is out of range, asks once more and keeps the better
+// answer, scaled as far as the range allows.
+async function fetchFittedDay(
+  fetchOnce: () => Promise<RawDayPlan>,
+  mealSettings: MealSettings,
+  targets: CalorieTargets,
+): Promise<Meals> {
+  const first = toDayMeals(await fetchOnce(), mealSettings);
+  const firstFit = fitDay(first.meals, targets);
+  if (first.complete && firstFit.allInRange) return firstFit.meals;
+
+  let best = first;
+  try {
+    const second = toDayMeals(await fetchOnce(), mealSettings);
+    const secondFit = fitDay(second.meals, targets);
+    if (second.complete && secondFit.allInRange) return secondFit.meals;
+    if (second.complete || !first.complete) best = second;
+  } catch {
+    // Keep the first answer.
+  }
+  if (Object.keys(best.meals).length === 0) {
+    throw new Error("AI response has none of the Meals");
+  }
+  return fitDay(best.meals, targets, { clamp: true }).meals;
+}
+
+function fitDay(
+  meals: Meals,
+  targets: CalorieTargets,
+  options?: { clamp?: boolean },
+): { meals: Meals; allInRange: boolean } {
+  let allInRange = true;
+  const fitted: Meals = {};
+  for (const [key, recipes] of Object.entries(meals) as [
+    keyof Meals,
+    GeneratedRecipe[] | undefined,
+  ][]) {
+    if (!recipes) continue;
+    fitted[key] = recipes.map((recipe) => {
+      const target = targets[recipe.mealType];
+      if (!target) return recipe;
+      const fit = fitPortion(recipe, target, options);
+      allInRange &&= fit.inRange;
+      return fit.recipe;
+    });
+  }
+  return { meals: fitted, allInRange };
+}
+
+// Sorts the recipes of a Day plan into its Meals and Snacks. Extra recipes
+// are dropped; `complete` says whether every Meal and Snack got one.
+function toDayMeals(
+  day: RawDayPlan,
+  mealSettings: MealSettings,
+): { meals: Meals; complete: boolean } {
+  const recipes = Array.isArray(day?.recipes) ? day.recipes : [];
+  const meals: Meals = {};
+  let complete = true;
+
+  for (const meal of MAIN_MEALS) {
+    if (!mealSettings[meal]) continue;
+    const recipe = recipes.find((r) => r.meal === meal);
+    if (recipe) meals[meal] = [toGeneratedRecipe(recipe, meal)];
+    else complete = false;
+  }
+
+  const snackCount = mealSettings.snacks ? mealSettings.snackCount : 0;
+  if (snackCount > 0) {
+    const snacks = recipes
+      .filter((r) => r.meal === "snack")
+      .slice(0, snackCount)
+      .map((recipe) => toGeneratedRecipe(recipe, "snack"));
+    if (snacks.length > 0) meals.snacks = snacks;
+    if (snacks.length < snackCount) complete = false;
+  }
+
+  return { meals, complete };
+}
+
+const toNumber = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
+function toIngredient(
+  raw: RawGeneratedRecipe["ingredients"][number],
+): Ingredient {
+  const amount =
+    typeof raw?.amount === "number" && raw.amount > 0 ? raw.amount : null;
+  const unit = (INGREDIENT_UNITS as readonly string[]).includes(raw?.unit ?? "")
+    ? (raw.unit as IngredientUnit)
+    : null;
+  return {
+    amount,
+    // A count without a unit ("2 eggs") is pieces; no amount, no unit.
+    unit: amount === null ? null : (unit ?? "piece"),
+    name: raw?.name ?? "",
+    nutrition: {
+      calories: toNumber(raw?.calories),
+      protein: toNumber(raw?.protein),
+      carbs: toNumber(raw?.carbs),
+      fat: toNumber(raw?.fat),
+    },
+  };
+}
+
+function toGeneratedRecipe(
+  recipe: RawGeneratedRecipe,
+  mealType: MealType,
+): GeneratedRecipe {
+  const ingredients = (recipe.ingredients ?? []).map(toIngredient);
+  return {
+    id: `${mealType}-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
+    name: recipe.name || "Untitled Recipe",
+    description: recipe.description || "",
+    ingredients,
+    instructions: recipe.instructions || [],
+    prepTime: toNumber(recipe.prepTime),
+    cookTime: toNumber(recipe.cookTime),
+    nutrition: recipeNutrition(ingredients),
+    mealType,
+    tags: recipe.tags || [],
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function startOfWeek(date: Date): Date {
@@ -110,56 +295,8 @@ function addDays(date: Date, days: number): Date {
   return result;
 }
 
-function sumNutrition(items: Nutrition[]): Nutrition {
-  return items.reduce(
-    (total, item) => ({
-      calories: total.calories + item.calories,
-      protein: total.protein + item.protein,
-      carbs: total.carbs + item.carbs,
-      fat: total.fat + item.fat,
-    }),
-    { calories: 0, protein: 0, carbs: 0, fat: 0 },
-  );
-}
-
-function toGeneratedRecipes(
-  mealsByType: Record<string, RawGeneratedRecipe[]>,
-): MealPlan["meals"] {
-  const meals: MealPlan["meals"] = {};
-
-  Object.entries(mealsByType).forEach(([key, mealRecipes]) => {
-    if (!Array.isArray(mealRecipes)) return;
-    // The prompt asks for "snacks"; accept the singular too.
-    const mealType = (
-      key === "snacks" ? "snack" : key
-    ) as GeneratedRecipe["mealType"];
-    const recipes: GeneratedRecipe[] = mealRecipes.map((recipe) => ({
-      id: `${mealType}-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
-      name: recipe.name || "Untitled Recipe",
-      description: recipe.description || "",
-      ingredients: recipe.ingredients || [],
-      instructions: recipe.instructions || [],
-      prepTime: recipe.prepTime || 0,
-      cookTime: recipe.cookTime || 0,
-      servings: recipe.servings || 1,
-      nutrition: {
-        calories: recipe.nutrition?.calories || 0,
-        protein: recipe.nutrition?.protein || 0,
-        carbs: recipe.nutrition?.carbs || 0,
-        fat: recipe.nutrition?.fat || 0,
-      },
-      mealType,
-      tags: recipe.tags || [],
-    }));
-
-    meals[mealType === "snack" ? "snacks" : mealType] = recipes;
-  });
-
-  return meals;
-}
-
 const MOCK_MEALS: Record<
-  GeneratedRecipe["mealType"],
+  MealType,
   Omit<GeneratedRecipe, "id" | "nutrition">
 > = {
   breakfast: {
@@ -167,10 +304,10 @@ const MOCK_MEALS: Record<
     description:
       "A protein-packed breakfast with layers of yogurt, granola, and fresh berries",
     ingredients: [
-      "1 cup Greek yogurt",
-      "1/2 cup granola",
-      "1/2 cup mixed berries",
-      "1 tbsp honey",
+      { amount: 200, unit: "g", name: "Greek yogurt" },
+      { amount: 60, unit: "g", name: "granola" },
+      { amount: 75, unit: "g", name: "mixed berries" },
+      { amount: 1, unit: "tbsp", name: "honey" },
     ],
     instructions: [
       "Layer yogurt, granola, and berries in a bowl",
@@ -179,7 +316,6 @@ const MOCK_MEALS: Record<
     ],
     prepTime: 5,
     cookTime: 0,
-    servings: 1,
     mealType: "breakfast",
     tags: ["healthy", "quick", "high-protein"],
   },
@@ -188,10 +324,10 @@ const MOCK_MEALS: Record<
     description:
       "A balanced lunch with grilled chicken, quinoa, and fresh vegetables",
     ingredients: [
-      "1 chicken breast",
-      "1/2 cup cooked quinoa",
-      "1/2 cup mixed greens",
-      "1/4 avocado",
+      { amount: 150, unit: "g", name: "chicken breast" },
+      { amount: 90, unit: "g", name: "cooked quinoa" },
+      { amount: 30, unit: "g", name: "mixed greens" },
+      { amount: 50, unit: "g", name: "avocado" },
     ],
     instructions: [
       "Grill chicken breast",
@@ -200,7 +336,6 @@ const MOCK_MEALS: Record<
     ],
     prepTime: 15,
     cookTime: 20,
-    servings: 1,
     mealType: "lunch",
     tags: ["high-protein", "balanced", "healthy"],
   },
@@ -209,65 +344,71 @@ const MOCK_MEALS: Record<
     description:
       "A nutritious dinner with omega-3 rich salmon and fiber-packed sweet potato",
     ingredients: [
-      "1 salmon fillet",
-      "1 medium sweet potato",
-      "1 cup broccoli",
-      "1 tbsp olive oil",
+      { amount: 150, unit: "g", name: "salmon fillet" },
+      { amount: 200, unit: "g", name: "sweet potato" },
+      { amount: 90, unit: "g", name: "broccoli" },
+      { amount: 1, unit: "tbsp", name: "olive oil" },
     ],
     instructions: [
-      "Preheat oven to 400°F",
+      "Preheat the oven to 200 °C",
       "Bake salmon and sweet potato for 20 minutes",
       "Steam broccoli and serve together",
     ],
     prepTime: 10,
     cookTime: 25,
-    servings: 1,
     mealType: "dinner",
     tags: ["omega-3", "nutritious", "baked"],
   },
   snack: {
     name: "Apple with Almond Butter",
     description: "A simple and healthy snack option",
-    ingredients: ["1 medium apple", "2 tbsp almond butter"],
+    ingredients: [
+      { amount: 1, unit: "piece", name: "apple" },
+      { amount: 2, unit: "tbsp", name: "almond butter" },
+    ],
     instructions: ["Slice apple", "Spread almond butter on apple slices"],
     prepTime: 2,
     cookTime: 0,
-    servings: 1,
     mealType: "snack",
     tags: ["quick", "healthy", "vegetarian"],
   },
 };
 
-// Deterministic stand-in for a day Mistral couldn't deliver. Every Meal and
-// Snack gets the same Calories per meal, split into the Macros.
+// Deterministic stand-in for a day Mistral couldn't deliver (a Mock day).
+// Every Meal and Snack gets its Calories per meal, split into the Macros.
 function buildMockDay(
   nutritionSettings: NutritionSettings,
   dayIndex: number,
-): MealPlan["meals"] {
-  const { mealPlan, dailyCalories, proteinGoal, carbGoal, fatGoal } =
-    nutritionSettings;
-  const calories = caloriesPerMeal(dailyCalories, mealPlan);
-  const nutrition: Nutrition = {
-    calories,
-    protein: Math.round((calories * (proteinGoal / 100)) / 4),
-    carbs: Math.round((calories * (carbGoal / 100)) / 4),
-    fat: Math.round((calories * (fatGoal / 100)) / 9),
+): Meals {
+  const {
+    meals: mealSettings,
+    dailyCalories,
+    proteinGoal,
+    carbGoal,
+    fatGoal,
+  } = nutritionSettings;
+  const targets = calorieTargets(dailyCalories, mealSettings);
+  const mock = (mealType: MealType, suffix = ""): GeneratedRecipe => {
+    const calories = targets[mealType] ?? 0;
+    const nutrition: Nutrition = {
+      calories,
+      protein: Math.round((calories * (proteinGoal / 100)) / 4),
+      carbs: Math.round((calories * (carbGoal / 100)) / 4),
+      fat: Math.round((calories * (fatGoal / 100)) / 9),
+    };
+    return {
+      ...MOCK_MEALS[mealType],
+      id: `${mealType}-${dayIndex}${suffix}-${Date.now()}`,
+      nutrition,
+    };
   };
-  const mock = (
-    mealType: GeneratedRecipe["mealType"],
-    suffix = "",
-  ): GeneratedRecipe => ({
-    ...MOCK_MEALS[mealType],
-    id: `${mealType}-${dayIndex}${suffix}-${Date.now()}`,
-    nutrition,
-  });
 
-  const meals: MealPlan["meals"] = {};
-  if (mealPlan.breakfast) meals.breakfast = [mock("breakfast")];
-  if (mealPlan.lunch) meals.lunch = [mock("lunch")];
-  if (mealPlan.dinner) meals.dinner = [mock("dinner")];
-  if (mealPlan.snacks) {
-    meals.snacks = Array.from({ length: mealPlan.snackCount }, (_, i) =>
+  const meals: Meals = {};
+  for (const meal of MAIN_MEALS) {
+    if (mealSettings[meal]) meals[meal] = [mock(meal)];
+  }
+  if (mealSettings.snacks) {
+    meals.snacks = Array.from({ length: mealSettings.snackCount }, (_, i) =>
       mock("snack", `-${i}`),
     );
   }

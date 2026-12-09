@@ -38,7 +38,8 @@ export interface NutritionSettings {
   proteinGoal: number; // percentage
   carbGoal: number; // percentage
   fatGoal: number; // percentage
-  mealPlan: {
+  // The Meals and Snacks of every Day plan.
+  meals: {
     breakfast: boolean;
     lunch: boolean;
     dinner: boolean;
@@ -58,26 +59,42 @@ export const DEFAULT_MACRO_SPLIT = {
 >;
 
 // AI Generation Types
+export interface Nutrition {
+  calories: number;
+  protein: number; // grams
+  carbs: number; // grams
+  fat: number; // grams
+}
+
+export const INGREDIENT_UNITS = ["g", "ml", "piece", "tsp", "tbsp"] as const;
+export type IngredientUnit = (typeof INGREDIENT_UNITS)[number];
+
+// One line of a recipe, for one Portion. Amount and unit are null only for
+// "to taste" items. Nutrition is what this amount contains; Ingredients of
+// Week plans saved before it existed have none.
+export interface Ingredient {
+  amount: number | null;
+  unit: IngredientUnit | null;
+  name: string;
+  nutrition?: Nutrition;
+}
+
+// A recipe is always one Portion, so there is no servings count.
 export interface GeneratedRecipe {
   id: string;
   name: string;
   description: string;
-  ingredients: string[];
+  ingredients: Ingredient[];
   instructions: string[];
   prepTime: number;
   cookTime: number;
-  servings: number;
-  nutrition: {
-    calories: number;
-    protein: number;
-    carbs: number;
-    fat: number;
-  };
+  nutrition: Nutrition;
   mealType: "breakfast" | "lunch" | "dinner" | "snack";
   tags: string[];
 }
 
-export interface MealPlan {
+// One day of a Week plan.
+export interface DayPlan {
   id: string;
   date: Date;
   meals: {
@@ -86,12 +103,7 @@ export interface MealPlan {
     dinner?: GeneratedRecipe[];
     snacks?: GeneratedRecipe[];
   };
-  totalNutrition: {
-    calories: number;
-    protein: number;
-    carbs: number;
-    fat: number;
-  };
+  totalNutrition: Nutrition;
 }
 
 export interface AIGenerationOptions {
@@ -104,17 +116,32 @@ export interface AIGenerationOptions {
   difficulty: "easy" | "medium" | "hard";
 }
 
-// A full week (7 days) meal plan made up of individual daily plans
-export interface WeekMealPlan {
+// Seven Day plans, Monday to Sunday.
+export interface WeekPlan {
   id: string;
   weekStartDate: Date;
-  days: MealPlan[]; // exactly 7 entries, Monday - Sunday
-  totalNutrition: {
-    calories: number;
-    protein: number;
-    carbs: number;
-    fat: number;
-  };
+  days: DayPlan[]; // exactly 7 entries, Monday - Sunday
+  totalNutrition: Nutrition;
+}
+
+// The dish planned for one Meal or Snack of the Week menu.
+export interface MenuDish {
+  name: string;
+  cuisine: string;
+  mainIngredient: string;
+}
+
+// One day of the Week menu: a dish per Meal that is on, one per Snack.
+export interface WeekMenuDay {
+  day: string;
+  breakfast?: MenuDish;
+  lunch?: MenuDish;
+  dinner?: MenuDish;
+  snacks: MenuDish[];
+}
+
+export interface WeekMenu {
+  days: WeekMenuDay[];
 }
 
 export const WEEKDAY_LABELS = [

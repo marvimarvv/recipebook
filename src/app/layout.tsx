@@ -19,7 +19,7 @@ const dmSans = DM_Sans({
 export const metadata: Metadata = {
   title: "RecipeBook - Your AI Meal Planner",
   description:
-    "A PWA that lets you enter your nutrition preferences and leverages AI to generate personalized recipes and meal plans",
+    "A PWA that lets you enter your nutrition preferences and leverages AI to generate personalized recipes and week plans",
   // The manifest comes from src/app/manifest.ts (Next links it itself).
   // black-translucent lets the mesh run under the status bar in the installed
   // iOS app; pages and overlays pad their top by env(safe-area-inset-top).
